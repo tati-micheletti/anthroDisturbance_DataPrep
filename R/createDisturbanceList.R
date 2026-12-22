@@ -158,9 +158,12 @@ createDisturbanceList <- function(DT,
                   return(NA)
               }
               if (is(lay, "SpatVector")){
-                isValidLay <- all(terra::is.valid(lay))
-                if (!isValidLay)
-                  lay <- terra::makeValid(lay) # Some polygons may have errors, so we have to fix them
+                ## Some features may be invalid (e.g., self-intersecting polygons). They are repaired
+                ## one at a time: terra::makeValid() on the whole layer drops a geometry whose type
+                ## changes (a line whose vertices coincide becomes a point) but keeps its row
+                lay <- repairGeometries(
+                  lay, paste0(DN, " -- ", DC, if (nzchar(CTS)) paste0(" (", CTS, ")"))
+                )
               }
               if (class(lay) %in% c("RasterLayer", "SpatRaster")){
                 # If raster, make into a shapefile!

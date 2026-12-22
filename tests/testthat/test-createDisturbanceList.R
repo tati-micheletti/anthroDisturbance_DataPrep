@@ -299,9 +299,48 @@ test_that("invalid polygons are fixed via makeValid", {
   f <- createDisturbanceList
   stub(f,"prepInputs", fake_prep); stub(f,"checkPath", fake_check)
   
-  out <- f(DT, dest, sa, "UT", rtm, FALSE)
+  ## the bowtie's two triangles cancel out as given (0 m2), and measure 50 m2 once repaired
+  expect_warning(out <- f(DT, dest, sa, "UT", rtm, FALSE), "changed the area of 1 feature")
   cb <- out$forestry$cutblocks
   expect_true(all(terra::is.valid(cb)))
+})
+
+test_that("a line whose vertices coincide keeps its row and attributes, in memory and on disk", {
+  skip_on_cran()
+
+  rtm <- rast(nrows = 2, ncols = 2, xmin = 0, xmax = 5000, ymin = 0, ymax = 5000, vals = 1)
+  crs(rtm) <- "EPSG:3857"
+  sa <- as.polygons(ext(rtm)); crs(sa) <- crs(rtm)
+  dest <- tempfile("dlL_"); dir.create(dest)
+
+  DT <- data.table(dataName = "roads", dataClass = "roads",
+                   classToSearch = "", fieldToSearch = "",
+                   URL = "vec:ROADS", fileName = NA, dataType = "shapefile")
+
+  ## the second road is a single point drawn as a line, so it is invalid: terra::makeValid() on the
+  ## whole layer turns it into a point and drops it, but keeps its row of attributes
+  fake_prep <- function(url, ..., studyArea, rasterToMatch, destinationPath, fun, overwrite = FALSE) {
+    v <- vect(c("LINESTRING (0 0, 4000 0)", "LINESTRING (2000 2000, 2000 2000)",
+                "LINESTRING (0 1000, 1000 1000)"), crs = crs(studyArea))
+    v$name <- c("road", "stub", "trail")
+    v
+  }
+  fake_check <- function(p, create = FALSE) {
+    if (create && !dir.exists(p)) dir.create(p, TRUE)
+    normalizePath(p, winslash = "/", mustWork = FALSE)
+  }
+
+  f <- createDisturbanceList
+  stub(f, "prepInputs", fake_prep); stub(f, "checkPath", fake_check)
+
+  ## the layer written for the next run, and the layer returned
+  out <- f(DT, dest, sa, "UT", rtm, FALSE)
+  written <- vect(list.files(dest, "[.]shp$", recursive = TRUE, full.names = TRUE))
+  for (roads in list(written, out$roads$roads)) {
+    expect_equal(nrow(as.data.frame(roads, geom = "WKT")), 3)
+    expect_equal(roads$name, c("road", "stub", "trail"))
+    expect_equal(terra::perim(roads[roads$name == "trail"]), 1000)
+  }
 })
 
 test_that("NA URL rows are dropped; dataName may remain empty", {
